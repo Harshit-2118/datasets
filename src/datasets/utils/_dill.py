@@ -32,6 +32,11 @@ class Pickler(dill.Pickler):
     def save(self, obj, save_persistent_id=True):
         obj_type = type(obj)
         if obj_type not in self.dispatch:
+            if "datasets.features" in sys.modules:
+                from datasets.features import Features
+
+                if obj_type is Features:
+                    pklregister(obj_type)(_save_features)
             if "regex" in sys.modules:
                 import regex  # type: ignore
 
@@ -130,6 +135,13 @@ elif _is_supported_dill_version():
 
     def log(pickler, msg):
         dill._dill.logger.trace(pickler, msg)
+
+
+def _save_features(pickler, obj):
+    # Features order determines the Arrow schema, including nested struct fields.
+    # Register at the serializer layer so Features nested inside kwargs or closures
+    # are treated the same as top-level Features without changing ordinary dicts.
+    pickler.save_reduce(type(obj).from_arrow_schema, (obj.arrow_schema,), obj=obj)
 
 
 @pklregister(set)
