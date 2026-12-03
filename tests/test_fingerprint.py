@@ -604,3 +604,37 @@ def test_map_cache_respects_features_column_order(tmp_path):
     result = dataset.map(identity, features=second_features)
 
     assert result.column_names == ["b", "a"]
+
+
+def test_map_cache_respects_features_order_in_fn_kwargs(tmp_path):
+    path = tmp_path / "dataset"
+    datasets.Dataset.from_dict({"a": [1, 3], "b": [2, 4]}).save_to_disk(path)
+    dataset = datasets.Dataset.load_from_disk(path)
+
+    def ordered_values(row, schema):
+        return {"ordered": [row[name] for name in schema]}
+
+    ab = datasets.Features({"a": datasets.Value("int64"), "b": datasets.Value("int64")})
+    ba = datasets.Features({"b": datasets.Value("int64"), "a": datasets.Value("int64")})
+    first = dataset.map(ordered_values, fn_kwargs={"schema": ab})
+    second = dataset.map(ordered_values, fn_kwargs={"schema": ba})
+
+    assert list(first["ordered"]) == [[1, 2], [3, 4]]
+    assert list(second["ordered"]) == [[2, 1], [4, 3]]
+    assert first._fingerprint != second._fingerprint
+
+
+def test_features_serialization_preserves_nested_schema_and_metadata():
+    from datasets.utils._dill import dumps
+
+    features = datasets.Features(
+        {
+            "nested": datasets.List({"z": datasets.Value("string"), "a": datasets.Value("int64")}),
+            "label": datasets.ClassLabel(names=["negative", "positive"]),
+        }
+    )
+    restored = pickle.loads(dumps({"schema": features}))["schema"]
+
+    assert isinstance(restored, datasets.Features)
+    assert restored.arrow_schema.equals(features.arrow_schema, check_metadata=True)
+    assert Hasher.hash(restored) == Hasher.hash(features)
